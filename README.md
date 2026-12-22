@@ -4,8 +4,6 @@ Makes the adaptive triggers on a PS5 DualSense controller work on a modded Ninte
 
 This is an unofficial version of [MissionControl](https://github.com/ndeadly/MissionControl) 0.16.2 with trigger effects added. It includes all of MissionControl, so you don't need to install that separately.
 
-> **Experimental.** Back up your SD card before installing.
-
 ## Features
 
 - **Per-game effects.** More than 8,400 title IDs have a preset, such as a gun click in shooters, a stiff brake in racing games and bow tension in Zelda. Every other game gets light resistance.
