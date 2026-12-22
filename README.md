@@ -12,10 +12,10 @@ This is an unofficial version of [MissionControl](https://github.com/ndeadly/Mis
 - **Live preview.** Switch presets or change a setting and feel it on your controller right away.
 - **Eight effect types.** Off, resistance, slope, gun click, bow, recoil, gallop and engine.
 
+<img width="1280" height="720" alt="2026122202231000-F6CF2A0BEFD23C20567BAC858C1C0B0B" src="https://github.com/user-attachments/assets/13d661d7-9b29-4514-a811-05eca1addb5a" />
+<img width="1280" height="720" alt="2026122202231400-F6CF2A0BEFD23C20567BAC858C1C0B0B" src="https://github.com/user-attachments/assets/451314df-43c9-4314-a63b-cd576c71e5cb" />
 <img width="1280" height="720" alt="2026122202234000-F6CF2A0BEFD23C20567BAC858C1C0B0B" src="https://github.com/user-attachments/assets/e188c874-b75c-4e4f-a216-82b511d05757" />
 <img width="1280" height="720" alt="2026122202231700-F6CF2A0BEFD23C20567BAC858C1C0B0B" src="https://github.com/user-attachments/assets/5751d605-3a8f-4c03-bf8f-0cda83e72b71" />
-<img width="1280" height="720" alt="2026122202231400-F6CF2A0BEFD23C20567BAC858C1C0B0B" src="https://github.com/user-attachments/assets/451314df-43c9-4314-a63b-cd576c71e5cb" />
-<img width="1280" height="720" alt="2026122202231000-F6CF2A0BEFD23C20567BAC858C1C0B0B" src="https://github.com/user-attachments/assets/13d661d7-9b29-4514-a811-05eca1addb5a" />
 
 ## What you need
 
