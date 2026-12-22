@@ -1,1 +1,96 @@
-# ps5-adaptive-triggers-for-switch
+# PS5 Adaptive Triggers for Switch
+
+Makes the adaptive triggers on a PS5 DualSense controller work on a modded Nintendo Switch, with different effects for different games.
+
+This is an unofficial version of [MissionControl](https://github.com/ndeadly/MissionControl) 0.16.2 with trigger effects added. It includes all of MissionControl, so you don't need to install that separately.
+
+> **Experimental.** Back up your SD card before installing.
+
+## Features
+
+- **Per-game effects.** More than 8,400 title IDs have a preset, such as a gun click in shooters, a stiff brake in racing games and bow tension in Zelda. Every other game gets light resistance.
+- **Rumble shake.** In most presets, the trigger you're holding shakes along with the game's rumble.
+- **Trigger Settings app.** Swap presets for your installed games, edit them, or make your own. You can feel each effect while you change it.
+- **Eight effect types.** Off, resistance, rising resistance, gun click, bow, recoil, gallop and machine.
+
+## What you need
+
+- A modded Nintendo Switch, Switch Lite or Switch OLED running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere). It does not work on a Switch 2.
+- **Atmosphère 1.12.2 or newer** if your firmware is 23.5.0 or newer. An older version can freeze the Switch at startup.
+- A DualSense or DualSense Edge controller connected by **Bluetooth**. Cables and USB dongles won't work.
+
+## Install
+
+1. Turn the Switch fully off and put the SD card in your computer.
+2. Copy the `atmosphere` and `config` folders from the card to your computer as a backup.
+3. Download the zip from the [Releases](../../releases) page and unzip it.
+4. Copy the `atmosphere`, `config` and `switch` folders to the main level of the SD card. **Merge** the folders and **replace** any files.
+   - **Mac:** hold Option while dragging and choose Merge. Replace deletes your other mods.
+5. Put the card back and start Atmosphère the way you normally do.
+
+## Connect your controller
+
+1. On the Switch, open **Controllers > Change Grip/Order**.
+2. Hold **PS + Create** on the controller until the light blinks quickly.
+
+Start a game, wait a couple of seconds and squeeze R2 slowly. The triggers feel normal on the home screen, because effects are only on while a game is open.
+
+## Change the effects
+
+Open the Homebrew Menu and choose **Trigger Settings**.
+
+| Tab | What you can do |
+|---|---|
+| **Games** | See your installed games and change the preset each one uses |
+| **Presets** | Edit a preset, or copy one to make your own |
+| **Settings** | Turn all effects off, or undo all your changes |
+
+Editing a preset changes it for every game that uses it. Make a copy if you only want the change in one game.
+
+You can also edit the effects by hand. The instructions are at the top of `config/MissionControl/triggers.ini`. Put your changes in a file called `triggers_user.ini` in the same folder so that updates don't erase them.
+
+## Known limits
+
+- Switch games don't send trigger data, so effects can't follow your weapon or ammo.
+- Recoil keeps a steady beat while you hold the trigger. It doesn't match each shot.
+- ZL and ZR are still on/off buttons in games. The triggers feel different, but don't become analog.
+- The game list uses US title IDs. Some games from other regions may get the light default until you pick a preset for them.
+
+## Troubleshooting
+
+**I don't feel anything**
+- Make sure the controller is connected by Bluetooth.
+- Make sure a game is open, then wait a couple of seconds.
+- Check that `triggers.ini` and `triggers_games.ini` are in `config/MissionControl` on the SD card.
+- Restart the Switch.
+
+**There's no shake when I shoot**
+- Turn on vibration in the game and in the Switch's **System Settings > Controllers and Sensors**.
+
+**My Switch won't start**
+- Turn it off and delete `atmosphere/contents/010000000000bd00` from the SD card. Then copy that folder back from your backup if you had MissionControl before.
+
+## Uninstall
+
+1. Delete `atmosphere/contents/010000000000bd00` and `switch/TriggerSettings.nro` from the SD card.
+2. To keep using PS5 controllers without the trigger effects, install the official [MissionControl](https://github.com/ndeadly/MissionControl/releases).
+
+## Build it yourself
+
+Fork this repository, turn on Actions, and run the workflow. It downloads MissionControl 0.16.2, applies `adaptive-triggers.patch` and puts the finished files under **Artifacts**.
+
+## Credits
+
+- [MissionControl](https://github.com/ndeadly/MissionControl) by ndeadly
+- [dualsensectl](https://github.com/nowrep/dualsensectl) by nowrep, for the trigger effect format
+- [titledb](https://github.com/blawar/titledb) by blawar, for the game list
+- [stb](https://github.com/nothings/stb) by Sean Barrett, used in the settings app
+- [libnx](https://github.com/switchbrew/libnx) and [switch-examples](https://github.com/switchbrew/switch-examples) by switchbrew
+
+Please report problems here, not to the MissionControl developer.
+
+Not affiliated with Nintendo or Sony.
+
+## License
+
+GPL-2.0, the same as MissionControl. All source changes are in `adaptive-triggers.patch`.
