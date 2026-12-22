@@ -91,7 +91,7 @@ Fork this repository, turn on Actions, and run the workflow. It downloads Missio
 - [stb](https://github.com/nothings/stb) by Sean Barrett, used in the settings app
 - [M PLUS Rounded 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c), the font in the settings app
 - [libnx](https://github.com/switchbrew/libnx) and [switch-examples](https://github.com/switchbrew/switch-examples) by switchbrew
-- Code written with help from Claude
+
 
 Please report problems here, not to the MissionControl developer.
 
