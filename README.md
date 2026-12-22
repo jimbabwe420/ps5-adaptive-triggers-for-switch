@@ -6,7 +6,7 @@ This is an unofficial version of [MissionControl](https://github.com/ndeadly/Mis
 
 ## Features
 
-- **Per-game effects.** More than 5,500 title IDs have their own preset, such as a gun click in shooters, a stiff brake in racing games and bow tension in Zelda. Every other game gets a soft, light push.
+- **Per-game effects.** More than 5,500 title IDs are compatible, and are sorted to the best matching presets, such as a gun click in shooters, a stiff brake in racing games and bow tension in Zelda. Every other game gets a soft, light push.
 - **Rumble shake.** In most presets, the trigger you're holding shakes along with the game's rumble.
 - **Trigger Settings app.** Swap presets for your installed games, edit them, or make your own.
 - **Live preview.** Switch presets or change a setting and feel it on your controller right away.
