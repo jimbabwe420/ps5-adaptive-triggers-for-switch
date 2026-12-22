@@ -649,10 +649,10 @@ index 0000000..063c1ca
 +}
 diff --git a/mc_mitm/source/trigger_effects.hpp b/mc_mitm/source/trigger_effects.hpp
 new file mode 100644
-index 0000000..f0a84a5
+index 0000000..26950ab
 --- /dev/null
 +++ b/mc_mitm/source/trigger_effects.hpp
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,323 @@
 +/*
 + * Copyright (c) 2020-2026 ndeadly
 + *
@@ -897,10 +897,16 @@ index 0000000..f0a84a5
 +        return fallback;
 +    }
 +
-+    /* Converts a rumble amplitude [0-255] to a trigger vibration strength. */
++    /* Effects that keep moving while the trigger is held. */
++    constexpr bool IsMovingEffect(uint8_t mode) {
++        return mode == EffectMode_Vibration || mode == EffectMode_Gallop || mode == EffectMode_Machine;
++    }
++
++    /* Converts a rumble amplitude [0-255] to a trigger vibration strength. Rumble temporarily takes the place */
++    /* of the normal effect, so it is not used with moving effects, which would otherwise be interrupted.      */
 +    constexpr uint8_t GetRumbleLevel(const TriggerSettings &trigger, uint8_t amplitude) {
 +        constexpr uint8_t MinimumAmplitude = 20; // Ignore faint background rumble
-+        if (trigger.rumble == 0 || amplitude < MinimumAmplitude) { return 0; }
++        if (trigger.rumble == 0 || amplitude < MinimumAmplitude || IsMovingEffect(trigger.effect[0])) { return 0; }
 +        return static_cast<uint8_t>((amplitude * trigger.rumble + 254) / 255);
 +    }
 +
@@ -972,10 +978,10 @@ index 0000000..f0a84a5
 +}
 diff --git a/mc_mitm/triggers.ini b/mc_mitm/triggers.ini
 new file mode 100644
-index 0000000..ea76e89
+index 0000000..ab9bc9c
 --- /dev/null
 +++ b/mc_mitm/triggers.ini
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,106 @@
 +; Adaptive trigger profiles for PS5 DualSense controllers.
 +;
 +; Updates replace this file. To keep your own changes, put them in a file called triggers_user.ini in this
@@ -985,7 +991,8 @@ index 0000000..ea76e89
 +; Each profile can contain:
 +;   l2 / r2                 the effect (see below)
 +;   l2_press / r2_press     how far down ZL/ZR register, in percent [1-95]. Chosen automatically if left out.
-+;   l2_rumble / r2_rumble   shake the trigger along with the game's rumble while you hold it, max strength [0-8]
++;   l2_rumble / r2_rumble   shake the trigger along with the game's rumble while you hold it, max strength [0-8].
++;                           Not used with vibration, gallop or machine, as those already move.
 +;
 +; Effects. Positions run from 0 (released) to 9 (fully pressed), strengths from 1 (weak) to 8 (strong).
 +;   off
@@ -10048,10 +10055,10 @@ index 0000000..aa115bb
 +}
 diff --git a/trigger_app/source/main.cpp b/trigger_app/source/main.cpp
 new file mode 100644
-index 0000000..b1332a2
+index 0000000..cb4f896
 --- /dev/null
 +++ b/trigger_app/source/main.cpp
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,314 @@
 +// Trigger Settings: edits the per-game adaptive trigger presets used by MissionControl.
 +#include <switch.h>
 +#include <algorithm>
@@ -10339,7 +10346,9 @@ index 0000000..b1332a2
 +                    previewing = true;
 +                    preview_at = now + 1000;
 +                }
-+                rumble.Update(((held & HidNpadButton_ZL) && preset->left.rumble > 0) || ((held & HidNpadButton_ZR) && preset->right.rumble > 0), now);
++                const bool left = (held & HidNpadButton_ZL) && preset->left.rumble > 0 && !preset->left.IsMoving();
++                const bool right = (held & HidNpadButton_ZR) && preset->right.rumble > 0 && !preset->right.IsMoving();
++                rumble.Update(left || right, now);
 +            } else {
 +                rumble.Update(false, now);
 +                if (previewing) { mission_control.Reload(); }
@@ -23943,7 +23952,7 @@ index 0000000..ff5d70c
 +*/
 diff --git a/trigger_app/source/ui.cpp b/trigger_app/source/ui.cpp
 new file mode 100644
-index 0000000..9cdc05e
+index 0000000..c40d749
 --- /dev/null
 +++ b/trigger_app/source/ui.cpp
 @@ -0,0 +1,545 @@
@@ -24199,7 +24208,7 @@ index 0000000..9cdc05e
 +            trigger.Adjust(m_edit_row - 1, delta);
 +        } else if (m_edit_row - params - 1 == ExtraRow_Press) {
 +            trigger.press = std::clamp(trigger.press + delta * 5, 0, 95);
-+        } else {
++        } else if (!trigger.IsMoving()) {
 +            trigger.rumble = std::clamp(trigger.rumble + delta, 0, 8);
 +        }
 +    }
@@ -24296,7 +24305,7 @@ index 0000000..9cdc05e
 +            gfx::Text(x + 44, y, type.label, 22, TextMain);
 +            DrawCurve(*trigger, x, y + 34, w, 84, false);
 +            y += 126;
-+            y += gfx::Paragraph(x, y, w, std::string(type.hint) + (trigger->rumble > 0 ? " Shakes with the game's rumble." : ""), 18, TextSoft);
++            y += gfx::Paragraph(x, y, w, std::string(type.hint) + (trigger->rumble > 0 && !trigger->IsMoving() ? " Shakes with the game's rumble." : ""), 18, TextSoft);
 +            y += 18;
 +        }
 +    }
@@ -24423,7 +24432,7 @@ index 0000000..9cdc05e
 +                    value = Percent(trigger.press);
 +                } else {
 +                    label = "Shake with game rumble";
-+                    value = trigger.rumble == 0 ? "Off" : std::to_string(trigger.rumble);
++                    value = trigger.IsMoving() ? "Not used" : trigger.rumble == 0 ? "Off" : std::to_string(trigger.rumble);
 +                }
 +                gfx::Text(x + 20, y + 9, label, 20, selected ? TextMain : TextSoft);
 +                if (selected) {
