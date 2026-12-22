@@ -6,10 +6,11 @@ This is an unofficial version of [MissionControl](https://github.com/ndeadly/Mis
 
 ## Features
 
-- **Per-game effects.** More than 8,400 title IDs have a preset, such as a gun click in shooters, a stiff brake in racing games and bow tension in Zelda. Every other game gets light resistance.
+- **Per-game effects.** More than 5,500 title IDs have their own preset, such as a gun click in shooters, a stiff brake in racing games and bow tension in Zelda. Every other game gets a soft, light push.
 - **Rumble shake.** In most presets, the trigger you're holding shakes along with the game's rumble.
-- **Trigger Settings app.** Swap presets for your installed games, edit them, or make your own. You can feel each effect while you change it.
-- **Eight effect types.** Off, resistance, rising resistance, gun click, bow, recoil, gallop and machine.
+- **Trigger Settings app.** Swap presets for your installed games, edit them, or make your own.
+- **Live preview.** Switch presets or change a setting and feel it on your controller right away.
+- **Eight effect types.** Off, resistance, slope, gun click, bow, recoil, gallop and engine.
 
 ## What you need
 
@@ -31,7 +32,7 @@ This is an unofficial version of [MissionControl](https://github.com/ndeadly/Mis
 1. On the Switch, open **Controllers > Change Grip/Order**.
 2. Hold **PS + Create** on the controller until the light blinks quickly.
 
-Start a game, wait a couple of seconds and squeeze R2 slowly. The triggers feel normal on the home screen, because effects are only on while a game is open.
+Start a game, wait a couple of seconds and squeeze R2 slowly. The triggers feel normal on the home screen, because effects are only on while a game or the Trigger Settings app is open.
 
 ## Change the effects
 
@@ -40,8 +41,8 @@ Open the Homebrew Menu and choose **Trigger Settings**.
 | Tab | What you can do |
 |---|---|
 | **Games** | See your installed games and change the preset each one uses |
-| **Presets** | Edit a preset, or copy one to make your own |
-| **Settings** | Turn all effects off, or undo all your changes |
+| **Presets** | Edit a preset, make your own with **New**, and choose which games use it with **Add games** |
+| **Settings** | Turn trigger effects or menu sounds on and off, or undo all your changes |
 
 Editing a preset changes it for every game that uses it. Make a copy if you only want the change in one game.
 
@@ -83,7 +84,9 @@ Fork this repository, turn on Actions, and run the workflow. It downloads Missio
 - [dualsensectl](https://github.com/nowrep/dualsensectl) by nowrep, for the trigger effect format
 - [titledb](https://github.com/blawar/titledb) by blawar, for the game list
 - [stb](https://github.com/nothings/stb) by Sean Barrett, used in the settings app
+- [M PLUS Rounded 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c), the font in the settings app
 - [libnx](https://github.com/switchbrew/libnx) and [switch-examples](https://github.com/switchbrew/switch-examples) by switchbrew
+- Code written with help from Claude
 
 Please report problems here, not to the MissionControl developer.
 
