@@ -395,7 +395,7 @@ index c7bed40..9077556 100644
 +
  }
 diff --git a/mc_mitm/source/controllers/dualsense_controller.cpp b/mc_mitm/source/controllers/dualsense_controller.cpp
-index 33c6aba..9f80cdd 100644
+index 33c6aba..da1784f 100644
 --- a/mc_mitm/source/controllers/dualsense_controller.cpp
 +++ b/mc_mitm/source/controllers/dualsense_controller.cpp
 @@ -15,6 +15,8 @@
@@ -407,7 +407,7 @@ index 33c6aba..9f80cdd 100644
  #include <stratosphere.hpp>
  
  namespace ams::controller {
-@@ -78,30 +80,81 @@ namespace ams::controller {
+@@ -78,30 +80,83 @@ namespace ams::controller {
          constexpr u8 Step = 4;
          constexpr u8 LedBrightnessMultipliers[] = { 0, 1, 1 * Step, 2 * Step, 3 * Step, 4 * Step, 5 * Step, 6 * Step, 7 * Step, 8 * Step };
  
@@ -429,7 +429,7 @@ index 33c6aba..9f80cdd 100644
 +
 +        constexpr u32 HapticsSilentReports = 10;  // Sent after the last rumble, as the coils can get stuck otherwise
 +        constexpr u32 HapticsIntroDelay    = 188; // About 2 s, in which the controller gets set up by the console
-+        constexpr u32 HapticsIntroLength   = 24;  // A short buzz of about 0.25 s to show that HD rumble is working
++        constexpr u32 HapticsIntroLength   = 48;  // A buzz of about 0.5 s to show that HD rumble is working
 +
          constexpr u32 CrcSeed = 0x8C36CCAE; // CRC32 of {0xa2, 0x31} bytes at beginning of output report
  
@@ -453,7 +453,9 @@ index 33c6aba..9f80cdd 100644
 +        m_hd_rumble           = hd_rumble;
 +        m_packet_output       = hd_rumble;
 +        m_audio_setup_pending = hd_rumble;
-+        m_haptics_gain        = config->misc.dualsense_vibration_intensity / 4.0f; // The default intensity is 4
++        m_haptics_gain        = config->misc.dualsense_vibration_intensity / 2.0f; // The default intensity is 4
++
++        haptics::GetStatus().connected = hd_rumble ? 2 : 1;
 +
          R_TRY(this->PushRumbleLedState());
          R_TRY(EmulatedSwitchController::Initialize());
@@ -498,7 +500,7 @@ index 33c6aba..9f80cdd 100644
          }
  
          R_SUCCEED();
-@@ -110,12 +163,47 @@ namespace ams::controller {
+@@ -110,12 +165,47 @@ namespace ams::controller {
      Result DualsenseController::SetVibration(const SwitchMotorData *motor_data) {
          m_rumble_state.amp_motor_left  = static_cast<u8>(255 * std::max(motor_data->left_motor.low_band_amp, motor_data->right_motor.low_band_amp));
          m_rumble_state.amp_motor_right = static_cast<u8>(255 * std::max(motor_data->left_motor.high_band_amp, motor_data->right_motor.high_band_amp));
@@ -546,7 +548,7 @@ index 33c6aba..9f80cdd 100644
          return this->PushRumbleLedState();
      }
  
-@@ -126,10 +214,10 @@ namespace ams::controller {
+@@ -126,10 +216,10 @@ namespace ams::controller {
          auto config = mitm::GetGlobalConfig();
          if (!config->misc.dualsense_enable_player_leds || (player_number == SwitchPlayerNumber::Invalid)) {
              m_led_flags = 0x00;
@@ -560,7 +562,7 @@ index 33c6aba..9f80cdd 100644
          }
  
          // Disable LED fade-in
-@@ -150,9 +238,38 @@ namespace ams::controller {
+@@ -150,9 +240,54 @@ namespace ams::controller {
      }
  
      void DualsenseController::ParseInputReport(const u8 *report_buffer, size_t size) {
@@ -578,10 +580,12 @@ index 33c6aba..9f80cdd 100644
 +                    this->StopHdRumble();
 +                }
 +                m_trigger_resends     = TriggerResendCount;
++                m_send_effects        = true;
 +                m_trigger_resend_tick = os::GetSystemTick();
 +                R_DISCARD(this->PushRumbleLedState());
 +            } else if (m_trigger_resends > 0 && os::ConvertToTimeSpan(os::GetSystemTick() - m_trigger_resend_tick) > TriggerResendInterval) {
 +                m_trigger_resend_tick = os::GetSystemTick();
++                m_send_effects        = true;
 +                if (R_SUCCEEDED(this->PushRumbleLedState())) {
 +                    --m_trigger_resends;
 +                }
@@ -592,6 +596,20 @@ index 33c6aba..9f80cdd 100644
 +            }
 +        }
 +
++        // The controller is still there, so the failed write was only a hiccup
++        constexpr int MaxHapticsRetries = 20;
++        if (const u64 retry = m_haptics_retry; retry != 0 && GetMilliseconds() >= retry && m_haptics_retries < MaxHapticsRetries && trigger::IsHdRumbleEnabled()) {
++            ++m_haptics_retries;
++            m_haptics_retry = 0;
++            m_hd_rumble     = true;
++            {
++                std::scoped_lock lk(m_output_lock);
++                m_audio_setup_pending = true;
++            }
++            R_DISCARD(this->PushRumbleLedState());
++            haptics::Wake();
++        }
++
 +        // Once its audio is enabled, the controller could also send microphone data, which must not be read as inputs
 +        if (m_packet_output && report->id == 0x31 && (report_buffer[1] & 0x02)) {
 +            return;
@@ -600,7 +618,7 @@ index 33c6aba..9f80cdd 100644
          switch(report->id) {
              case 0x01:
                  this->MapInputReport0x01(report); break;
-@@ -167,6 +284,8 @@ namespace ams::controller {
+@@ -167,6 +302,8 @@ namespace ams::controller {
          auto dpad = DirectionalPad(static_cast<DirectionalPadType<0, 8>>(src->input0x01.buttons.dpad));
          auto left_trigger  = AnalogTrigger(src->input0x01.left_trigger);
          auto right_trigger = AnalogTrigger(src->input0x01.right_trigger);
@@ -609,7 +627,7 @@ index 33c6aba..9f80cdd 100644
  
          m_left_stick.SetValuesFrom(
              src->input0x01.left_stick.GetX(),
-@@ -189,8 +308,8 @@ namespace ams::controller {
+@@ -189,8 +326,8 @@ namespace ams::controller {
          button_state.Assign(SwitchButton::Y,       src->input0x01.buttons.square);
          button_state.Assign(SwitchButton::R,       src->input0x01.buttons.R1);
          button_state.Assign(SwitchButton::L,       src->input0x01.buttons.L1);
@@ -620,7 +638,7 @@ index 33c6aba..9f80cdd 100644
          button_state.Assign(SwitchButton::Minus,   src->input0x01.buttons.share);
          button_state.Assign(SwitchButton::Plus,    src->input0x01.buttons.options);
          button_state.Assign(SwitchButton::StickL,  src->input0x01.buttons.L3);
-@@ -208,6 +327,8 @@ namespace ams::controller {
+@@ -208,6 +345,8 @@ namespace ams::controller {
          auto dpad = DirectionalPad(static_cast<DirectionalPadType<0, 8>>(src->input0x31.buttons.dpad));
          auto left_trigger  = AnalogTrigger(src->input0x31.left_trigger);
          auto right_trigger = AnalogTrigger(src->input0x31.right_trigger);
@@ -629,7 +647,7 @@ index 33c6aba..9f80cdd 100644
  
          m_left_stick.SetValuesFrom(
              src->input0x31.left_stick.GetX(),
-@@ -230,8 +351,8 @@ namespace ams::controller {
+@@ -230,8 +369,8 @@ namespace ams::controller {
          button_state.Assign(SwitchButton::Y,       src->input0x31.buttons.square);
          button_state.Assign(SwitchButton::R,       src->input0x31.buttons.R1);
          button_state.Assign(SwitchButton::L,       src->input0x31.buttons.L1);
@@ -640,11 +658,10 @@ index 33c6aba..9f80cdd 100644
          button_state.Assign(SwitchButton::Minus,   src->input0x31.buttons.share);
          button_state.Assign(SwitchButton::Plus,    src->input0x31.buttons.options);
          button_state.Assign(SwitchButton::StickL,  src->input0x31.buttons.L3);
-@@ -293,31 +414,258 @@ namespace ams::controller {
+@@ -293,31 +432,285 @@ namespace ams::controller {
          R_SUCCEED();
      }
  
--    Result DualsenseController::PushRumbleLedState() {
 +    void DualsenseController::ApplyTriggerProfile() {
 +        auto config = mitm::GetGlobalConfig();
 +        const float threshold = config->misc.analog_trigger_activation_threshold / 100.0f;
@@ -689,24 +706,37 @@ index 33c6aba..9f80cdd 100644
 +    }
 +
 +    bool DualsenseController::StartTriggerKick(u64 now, KickCause cause) {
-+        const bool follow_ammo = ammo::GetState().active;
++        // Other triggers only react to big hits, and not too often, so that their own effect can still be felt
++        constexpr u8 MinimumHit = 110;
++        constexpr u64 HitInterval = 400;
 +        const u8 amplitude = cause == KickCause::Ammo ? UINT8_MAX : std::max(m_rumble_state.amp_motor_left, m_rumble_state.amp_motor_right);
-+        const auto get_kick = [&](const trigger::TriggerSettings &settings, bool held) -> u8 {
-+            const bool wanted = trigger::IsGun(settings) ? held && follow_ammo == (cause == KickCause::Ammo) : cause == KickCause::Rise;
-+            return wanted ? trigger::GetKickLevel(settings, amplitude) : 0;
++        const bool hit = cause == KickCause::Rise && amplitude >= MinimumHit && now - m_last_hit >= HitInterval;
++        const bool follow_ammo = ammo::GetState().active, was_kicking = m_left_trigger_kick > 0 || m_right_trigger_kick > 0;
++
++        const auto get_kick = [&](const trigger::TriggerSettings &settings, bool held, u8 current) -> u8 {
++            const bool wanted = trigger::IsGun(settings) ? held && follow_ammo == (cause == KickCause::Ammo) : hit;
++            // Changing the strength would start the motor over
++            return !wanted ? current : current > 0 ? current : trigger::GetKickLevel(settings, amplitude);
 +        };
-+        const u8 left  = get_kick(m_trigger_profile.left,  m_left_trigger_held);
-+        const u8 right = get_kick(m_trigger_profile.right, m_right_trigger_held);
-+        if (left == 0 && right == 0) {
++        const u8 left  = get_kick(m_trigger_profile.left,  m_left_trigger_held,  m_left_trigger_kick);
++        const u8 right = get_kick(m_trigger_profile.right, m_right_trigger_held, m_right_trigger_kick);
++        const bool gun = (trigger::IsGun(m_trigger_profile.left) && m_left_trigger_held) || (trigger::IsGun(m_trigger_profile.right) && m_right_trigger_held);
++        if ((left == 0 && right == 0) || (!gun && !hit)) {
 +            return false;
 +        }
++
++        const u8 frequency = m_kick_timer.Frequency();
++        m_kick_timer.Start(now);
++        if (hit) { m_last_hit = now; }
++        if (!was_kicking) {
++            m_left_kick_held  = m_left_trigger_held;
++            m_right_kick_held = m_right_trigger_held;
++        }
++        const bool changed = left != m_left_trigger_kick || right != m_right_trigger_kick || frequency != m_kick_timer.Frequency();
 +        m_left_trigger_kick  = left;
 +        m_right_trigger_kick = right;
-+        m_left_kick_held     = m_left_trigger_held;
-+        m_right_kick_held    = m_right_trigger_held;
-+        m_trigger_punched    = false;
-+        m_trigger_kick_start = now;
-+        return true;
++        m_trigger_resends    = 0;
++        return changed;
 +    }
 +
 +    // Called with every input report, as games don't have to send any rumble while a kick ends
@@ -714,35 +744,32 @@ index 33c6aba..9f80cdd 100644
 +        std::scoped_lock lk(m_output_lock);
 +        const u64 now = GetMilliseconds();
 +
-+        if ((m_right_trigger_held && m_trigger_profile.right.kick > 0 && trigger::IsGun(m_trigger_profile.right)) || (m_left_trigger_held && m_trigger_profile.left.kick > 0 && trigger::IsGun(m_trigger_profile.left))) { ammo::SetTriggerHeld(); }
++        const auto is_firing = [](const trigger::TriggerSettings &settings, bool held) { return held && settings.kick > 0 && trigger::IsGun(settings); };
++        if (is_firing(m_trigger_profile.left, m_left_trigger_held) || is_firing(m_trigger_profile.right, m_right_trigger_held)) { ammo::SetTriggerHeld(); }
 +
 +        // Follow the ammo if it is known for this game, and the rumble otherwise
 +        const auto ammo = ammo::GetState();
 +        const bool steady = m_shot_detector.Tick(now), fired = ammo.active && ammo.shots != m_seen_shots;
 +        m_seen_shots = ammo.shots;
-+        bool shot = (fired || steady) && this->StartTriggerKick(now, fired ? KickCause::Ammo : KickCause::Steady);
++        bool changed = (fired || steady) && this->StartTriggerKick(now, fired ? KickCause::Ammo : KickCause::Steady);
 +
 +        if (const bool out_of_ammo = ammo.active && ammo.empty; out_of_ammo != m_out_of_ammo) {
-+            m_out_of_ammo         = out_of_ammo;
-+            m_trigger_resends     = std::max<u8>(m_trigger_resends, 1);
-+            m_trigger_resend_tick = os::GetSystemTick();
-+            shot = true;
++            m_out_of_ammo = out_of_ammo;
++            changed = true;
 +        }
-+        if (shot || (m_left_trigger_kick == 0 && m_right_trigger_kick == 0)) {
-+            return shot;
-+        }
-+        if (now - m_trigger_kick_start < trigger::KickLength) {
-+            const bool changed = !m_trigger_punched && now - m_trigger_kick_start >= trigger::PunchLength;
-+            m_trigger_punched  = m_trigger_punched || changed;
-+            return changed;
-+        }
-+        m_left_trigger_kick  = 0;
-+        m_right_trigger_kick = 0;
 +
-+        // Send the end once more later, so that the trigger can't keep kicking if this report gets lost
-+        m_trigger_resends     = std::max<u8>(m_trigger_resends, 1);
-+        m_trigger_resend_tick = os::GetSystemTick();
-+        return true;
++        const auto stop = [&](u8 &kick, const trigger::TriggerSettings &settings, bool held) {
++            if (kick == 0 || (!m_kick_timer.IsOver(now) && (held || !trigger::IsGun(settings)))) { return; }
++            kick    = 0;
++            changed = true;
++
++            // Send the end once more later, so that the trigger can't keep kicking if this report gets lost
++            m_trigger_resends     = 1;
++            m_trigger_resend_tick = os::GetSystemTick();
++        };
++        stop(m_left_trigger_kick,  m_trigger_profile.left,  m_left_trigger_held);
++        stop(m_right_trigger_kick, m_trigger_profile.right, m_right_trigger_held);
++        return changed;
 +    }
 +
 +    // Back to regular rumble until the controller reconnects. This takes effect with the next report.
@@ -769,7 +796,7 @@ index 33c6aba..9f80cdd 100644
 +            if (m_haptics_intro_ticks++ < HapticsIntroDelay) {
 +                return true;
 +            }
-+            constexpr SwitchVibrationValues Buzz = { .low_band_amp = 0.35f, .low_band_freq = 160.0f, .high_band_amp = 0.0f, .high_band_freq = 320.0f };
++            constexpr SwitchVibrationValues Buzz = { .low_band_amp = 0.6f, .low_band_freq = 160.0f, .high_band_amp = 0.0f, .high_band_freq = 320.0f };
 +            motors = { .left_motor = Buzz, .right_motor = Buzz };
 +        }
 +
@@ -791,6 +818,7 @@ index 33c6aba..9f80cdd 100644
 +        if (R_FAILED(this->PushHapticsSamples(samples))) {
 +            // Continuing to send samples to a controller that is being turned off has been seen to freeze the console
 +            this->StopHdRumble();
++            m_haptics_retry = GetMilliseconds() + 1000;
 +            return false;
 +        }
 +
@@ -798,6 +826,35 @@ index 33c6aba..9f80cdd 100644
 +    }
 +
 +    Result DualsenseController::PushHapticsSamples(const u8 *samples) {
++        std::scoped_lock lk(m_output_lock);
++
++        DualsenseReportData report = {};
++        report.id = 0x31;
++        report.output0x31.data[0] = m_output_sequence << 4;
++        report.output0x31.data[1] = HapticsControlPacket;
++        report.output0x31.data[2] = 3; // Size
++        report.output0x31.data[3] = HapticsControlFlags;
++        report.output0x31.data[4] = HapticsBufferLength;
++        report.output0x31.data[5] = m_haptics_counter++;
++        report.output0x31.data[6] = HapticsSamplesPacket;
++        report.output0x31.data[7] = haptics::SampleBytes;
++        static_assert(8 + haptics::SampleBytes <= sizeof(report.output0x31.data));
++        std::memcpy(&report.output0x31.data[8], samples, haptics::SampleBytes);
++        report.output0x31.crc = crc32CalculateWithSeed(CrcSeed, report.output0x31.data, sizeof(report.output0x31.data));
++        m_output_sequence = (m_output_sequence + 1) & 0x0F;
++
++        const Result result = this->WriteDataReport(&report, sizeof(report.output0x31) + sizeof(report.id));
++        auto &status = haptics::GetStatus();
++        if (R_SUCCEEDED(result)) {
++            ++status.sent;
++        } else {
++            ++status.failed;
++            status.error = result.GetValue();
++        }
++        R_RETURN(result);
++    }
++
+     Result DualsenseController::PushRumbleLedState() {
 +        std::scoped_lock lk(m_output_lock);
 +
          DualsenseReportData report = {};
@@ -821,27 +878,6 @@ index 33c6aba..9f80cdd 100644
 -        report.output0x31.data[45] = m_lightbar_colour.r;
 -        report.output0x31.data[46] = m_lightbar_colour.g;
 -        report.output0x31.data[47] = m_lightbar_colour.b;
-+        report.output0x31.data[0] = m_output_sequence << 4;
-+        report.output0x31.data[1] = HapticsControlPacket;
-+        report.output0x31.data[2] = 3; // Size
-+        report.output0x31.data[3] = HapticsControlFlags;
-+        report.output0x31.data[4] = HapticsBufferLength;
-+        report.output0x31.data[5] = m_haptics_counter++;
-+        report.output0x31.data[6] = HapticsSamplesPacket;
-+        report.output0x31.data[7] = haptics::SampleBytes;
-+        static_assert(8 + haptics::SampleBytes <= sizeof(report.output0x31.data));
-+        std::memcpy(&report.output0x31.data[8], samples, haptics::SampleBytes);
-         report.output0x31.crc = crc32CalculateWithSeed(CrcSeed, report.output0x31.data, sizeof(report.output0x31.data));
-+        m_output_sequence = (m_output_sequence + 1) & 0x0F;
- 
-         R_RETURN(this->WriteDataReport(&report, sizeof(report.output0x31) + sizeof(report.id)));
-     }
- 
-+    Result DualsenseController::PushRumbleLedState() {
-+        std::scoped_lock lk(m_output_lock);
-+
-+        DualsenseReportData report = {};
-+        report.id = 0x31;
 +
 +        // HD rumble needs the controller state to be sent as one of several possible packets
 +        u8 *state;
@@ -861,14 +897,14 @@ index 33c6aba..9f80cdd 100644
 +        state[3]  = m_rumble_state.amp_motor_left;
 +        if (m_use_trigger_profiles) {
 +            if (m_right_trigger_kick > 0) {
-+                trigger::EncodeKick(&state[10], m_trigger_profile.right.kick_style, m_right_trigger_kick, m_right_kick_held, m_trigger_punched);
++                trigger::EncodeKick(&state[10], m_trigger_profile.right.kick_style, m_right_trigger_kick, m_right_kick_held, m_kick_timer.Frequency());
 +            } else if (m_right_trigger_rumble > 0) {
 +                trigger::EncodeVibration(&state[10], m_trigger_profile.right.start, m_right_trigger_rumble, TriggerRumbleFrequency);
 +            } else {
 +                std::memcpy(&state[10], m_trigger_profile.right.effect, trigger::EffectSize);
 +            }
 +            if (m_left_trigger_kick > 0) {
-+                trigger::EncodeKick(&state[21], m_trigger_profile.left.kick_style, m_left_trigger_kick, m_left_kick_held, m_trigger_punched);
++                trigger::EncodeKick(&state[21], m_trigger_profile.left.kick_style, m_left_trigger_kick, m_left_kick_held, m_kick_timer.Frequency());
 +            } else if (m_left_trigger_rumble > 0) {
 +                trigger::EncodeVibration(&state[21], m_trigger_profile.left.start, m_left_trigger_rumble, TriggerRumbleFrequency);
 +            } else {
@@ -878,6 +914,13 @@ index 33c6aba..9f80cdd 100644
 +            constexpr u8 Loose[trigger::EffectSize] = { trigger::EffectMode_Off };
 +            if (m_out_of_ammo && trigger::IsGun(m_trigger_profile.right) && m_right_trigger_kick == 0) { std::memcpy(&state[10], Loose, sizeof(Loose)); }
 +            if (m_out_of_ammo && trigger::IsGun(m_trigger_profile.left) && m_left_trigger_kick == 0)  { std::memcpy(&state[21], Loose, sizeof(Loose)); }
++
++            // The motors start over whenever they get an effect, even if it is the same one
++            constexpr size_t Size = trigger::EffectSize;
++            if (!m_send_effects && std::memcmp(&m_sent_effects[0],    &state[10], Size) == 0) { state[0] &= ~0x04; }
++            if (!m_send_effects && std::memcmp(&m_sent_effects[Size], &state[21], Size) == 0) { state[0] &= ~0x08; }
++            m_send_effects = false;
++            std::memcpy(m_sent_effects, &state[10], sizeof(m_sent_effects));
 +        } else {
 +            state[10] = 0x01;
 +            state[11] = m_adaptive_trigger_travel;
@@ -909,18 +952,20 @@ index 33c6aba..9f80cdd 100644
 +            state[7]  = 0x03; // No microphone
 +            state[9]  = 0x00; // Nothing is muted or saving power
 +        }
-+        report.output0x31.crc = crc32CalculateWithSeed(CrcSeed, report.output0x31.data, sizeof(report.output0x31.data));
-+
+         report.output0x31.crc = crc32CalculateWithSeed(CrcSeed, report.output0x31.data, sizeof(report.output0x31.data));
+ 
+-        R_RETURN(this->WriteDataReport(&report, sizeof(report.output0x31) + sizeof(report.id)));
 +        const Result result = this->WriteDataReport(&report, sizeof(report.output0x31) + sizeof(report.id));
-+        if (R_FAILED(result) && audio_setup) {
-+            m_audio_setup_pending = true;
++        if (R_FAILED(result)) {
++            m_send_effects        = true;
++            m_audio_setup_pending = m_audio_setup_pending || audio_setup;
 +        }
 +        R_RETURN(result);
-+    }
-+
+     }
+ 
  }
 diff --git a/mc_mitm/source/controllers/dualsense_controller.hpp b/mc_mitm/source/controllers/dualsense_controller.hpp
-index e95d709..2ab76fc 100644
+index e95d709..48142f3 100644
 --- a/mc_mitm/source/controllers/dualsense_controller.hpp
 +++ b/mc_mitm/source/controllers/dualsense_controller.hpp
 @@ -14,7 +14,10 @@
@@ -981,7 +1026,7 @@ index e95d709..2ab76fc 100644
  
              u8 m_feature_flags0;
              u8 m_feature_flags1;
-@@ -185,6 +212,44 @@ namespace ams::controller {
+@@ -185,6 +212,48 @@ namespace ams::controller {
  
              DualsenseRumbleData m_rumble_state;
  
@@ -1003,13 +1048,17 @@ index e95d709..2ab76fc 100644
 +            u8 m_right_trigger_kick = 0;
 +            bool m_left_kick_held = false;
 +            bool m_right_kick_held = false;
-+            bool m_trigger_punched = false; // The first part of the kick is over
-+            u64 m_trigger_kick_start = 0;
++            trigger::KickTimer m_kick_timer;
++            u64 m_last_hit = 0;
++            u8 m_sent_effects[2 * trigger::EffectSize] = {}; // What the triggers of the controller are doing, right one first
++            bool m_send_effects = true; // Even if they have not changed
 +            bool m_out_of_ammo = false;
 +            u32 m_seen_shots = 0;
 +
 +            // HD rumble
-+            std::atomic<bool> m_hd_rumble = false;        // Decided when connecting. Ends with the first failed write.
++            std::atomic<bool> m_hd_rumble = false;        // Decided when connecting. Pauses after a failed write.
++            std::atomic<u64> m_haptics_retry = 0;         // When to go on after that, 0 if it is not paused
++            int m_haptics_retries = 0;                    // Only used when parsing input reports
 +            std::atomic<bool> m_haptics_ready = false;    // Set once the controller has been initialized
 +            bool m_packet_output = false;                 // Stays the same for as long as the controller is connected
 +            u8 m_output_sequence = 0;                     // Protected by m_output_lock
@@ -1028,10 +1077,10 @@ index e95d709..2ab76fc 100644
      };
 diff --git a/mc_mitm/source/controllers/dualsense_haptics.cpp b/mc_mitm/source/controllers/dualsense_haptics.cpp
 new file mode 100644
-index 0000000..0157750
+index 0000000..85cfda2
 --- /dev/null
 +++ b/mc_mitm/source/controllers/dualsense_haptics.cpp
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,87 @@
 +/*
 + * Adapted from Controller ToolBox by zktvml (https://github.com/zktvml/Controller-ToolBox-CTB) and
 + * DualsenseFX by Melnikoff07 (https://github.com/Melnikoff07/DualsenseFX), both GPL-2.0.
@@ -1106,10 +1155,12 @@ index 0000000..0157750
 +            std::scoped_lock lk(g_start_lock);
 +            if (!g_started.load(std::memory_order_relaxed)) {
 +                if (R_FAILED(os::CreateThread(&g_thread, ThreadFunc, nullptr, g_thread_stack, ThreadStackSize, ThreadPriority))) {
++                    g_status.thread = 2;
 +                    return;
 +                }
 +                os::SetThreadNamePointer(&g_thread, "mc::HapticsThread");
 +                os::StartThread(&g_thread);
++                g_status.thread = 1;
 +                g_started.store(true, std::memory_order_release);
 +            }
 +        }
@@ -1119,10 +1170,10 @@ index 0000000..0157750
 +}
 diff --git a/mc_mitm/source/controllers/dualsense_haptics.hpp b/mc_mitm/source/controllers/dualsense_haptics.hpp
 new file mode 100644
-index 0000000..3e8326a
+index 0000000..4bc59c6
 --- /dev/null
 +++ b/mc_mitm/source/controllers/dualsense_haptics.hpp
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,107 @@
 +/*
 + * DualSense HD rumble: plays the rumble of games with the voice coils of the controller.
 + *
@@ -1144,6 +1195,7 @@ index 0000000..3e8326a
 + */
 +#pragma once
 +#include <algorithm>
++#include <atomic>
 +#include <cmath>
 +#include <cstddef>
 +#include <cstdint>
@@ -1213,6 +1265,17 @@ index 0000000..3e8326a
 +            Band m_previous[2][2] = {};
 +            float m_phase[2][2] = {};
 +    };
++
++    /* Shown by the settings app */
++    struct Status {
++        std::atomic<uint32_t> connected; // The last DualSense that connected: 0 = none yet, 1 = without HD rumble, 2 = with it
++        std::atomic<uint32_t> thread;    // 0 = not needed yet, 1 = running, 2 = couldn't be started
++        std::atomic<uint32_t> sent;
++        std::atomic<uint32_t> failed;
++        std::atomic<uint32_t> error;     // Of the last one that failed
++    };
++    inline constinit Status g_status = {};
++    inline Status &GetStatus() { return g_status; }
 +
 +    /* Starts or wakes the haptics thread. It ticks the controllers until none of them has anything left to play. */
 +    void Wake();
@@ -1477,18 +1540,21 @@ index 2666bad..f4130e2 100644
          constinit os::ThreadType g_thread;
  
 diff --git a/mc_mitm/source/mc/mc_service.cpp b/mc_mitm/source/mc/mc_service.cpp
-index e94ba7c..750380f 100644
+index e94ba7c..4d5a7ea 100644
 --- a/mc_mitm/source/mc/mc_service.cpp
 +++ b/mc_mitm/source/mc/mc_service.cpp
-@@ -15,6 +15,7 @@
+@@ -13,8 +13,10 @@
+  * You should have received a copy of the GNU General Public License
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
   */
++#include "../controllers/dualsense_haptics.hpp"
  #include "mc_service.hpp"
  #include "../mcmitm_version.hpp"
 +#include "../mcmitm_trigger_profiles.hpp"
  #include "../bluetooth_mitm/btdrv_ext.h"
  #include "../bluetooth_mitm/bluetooth/bluetooth_core.hpp"
  
-@@ -74,7 +75,8 @@ namespace ams::mc {
+@@ -74,7 +76,8 @@ namespace ams::mc {
          R_TRY(WaitCustomEventInfo());
  
          // Copy response to output buffer
@@ -1498,7 +1564,7 @@ index e94ba7c..750380f 100644
  
          R_SUCCEED();
      }
-@@ -83,4 +85,21 @@ namespace ams::mc {
+@@ -83,4 +86,27 @@ namespace ams::mc {
          R_RETURN(btdrvextDmSetConfig(&set_config.config));
      }
  
@@ -1519,33 +1585,41 @@ index e94ba7c..750380f 100644
 +        R_SUCCEED();
 +    }
 +
++    Result MissionControlService::GetHdRumbleStatus(sf::Out<ams::mc::HdRumbleStatus> out) {
++        const auto &status = controller::haptics::GetStatus();
++        out.SetValue({ trigger::IsHdRumbleEnabled() ? 1u : 0u, status.connected, status.thread, status.sent, status.failed, status.error });
++        R_SUCCEED();
++    }
++
  }
 diff --git a/mc_mitm/source/mc/mc_service.hpp b/mc_mitm/source/mc/mc_service.hpp
-index 5c940fe..d478682 100644
+index 5c940fe..978f48f 100644
 --- a/mc_mitm/source/mc/mc_service.hpp
 +++ b/mc_mitm/source/mc/mc_service.hpp
-@@ -25,6 +25,9 @@
+@@ -25,6 +25,10 @@
      AMS_SF_METHOD_INFO(C, H, 3, Result, GetHciHandle,          (bluetooth::Address address, sf::Out<u16> handle),                                       (address, handle)           ) \
      AMS_SF_METHOD_INFO(C, H, 4, Result, SendHciCommand,        (u16 opcode, const sf::InPointerBuffer &buffer, const sf::OutPointerBuffer &out_buffer), (opcode, buffer, out_buffer)) \
      AMS_SF_METHOD_INFO(C, H, 5, Result, DmSetConfig,           (const ams::mc::BsaSetConfig &set_config),                                               (set_config)                ) \
 +    AMS_SF_METHOD_INFO(C, H, 100, Result, GetTriggerProfilesEnabled, (sf::Out<u32> enabled),                       (enabled)) \
 +    AMS_SF_METHOD_INFO(C, H, 101, Result, ReloadTriggerProfiles,     (),                                           ()       ) \
 +    AMS_SF_METHOD_INFO(C, H, 102, Result, PreviewTriggerProfile,     (const ams::mc::TriggerProfileData &profile), (profile)) \
++    AMS_SF_METHOD_INFO(C, H, 103, Result, GetHdRumbleStatus,         (sf::Out<ams::mc::HdRumbleStatus> status),    (status) ) \
  
  AMS_SF_DEFINE_INTERFACE(ams::mc, IMissionControlInterface, AMS_MISSION_CONTROL_INTERFACE_INFO, 0x30eba3d4)
  
-@@ -38,6 +41,9 @@ namespace ams::mc {
+@@ -38,6 +42,10 @@ namespace ams::mc {
              Result GetHciHandle(bluetooth::Address address, sf::Out<u16> handle);
              Result SendHciCommand(u16 opcode, const sf::InPointerBuffer &buffer, const sf::OutPointerBuffer &out_buffer);
              Result DmSetConfig(const ams::mc::BsaSetConfig &set_config);
 +            Result GetTriggerProfilesEnabled(sf::Out<u32> enabled);
 +            Result ReloadTriggerProfiles();
 +            Result PreviewTriggerProfile(const ams::mc::TriggerProfileData &profile);
++            Result GetHdRumbleStatus(sf::Out<ams::mc::HdRumbleStatus> status);
      };
      static_assert(IsIMissionControlInterface<MissionControlService>);
  
 diff --git a/mc_mitm/source/mc/mc_types.hpp b/mc_mitm/source/mc/mc_types.hpp
-index e093a19..7f2b198 100644
+index e093a19..d2c5050 100644
 --- a/mc_mitm/source/mc/mc_types.hpp
 +++ b/mc_mitm/source/mc/mc_types.hpp
 @@ -16,6 +16,7 @@
@@ -1556,7 +1630,7 @@ index e093a19..7f2b198 100644
  
  namespace ams::mc {
  
-@@ -27,6 +28,11 @@ namespace ams::mc {
+@@ -27,6 +28,20 @@ namespace ams::mc {
          char date[32];
      };
  
@@ -1564,6 +1638,15 @@ index e093a19..7f2b198 100644
 +        u8 data[sizeof(trigger::Profile)];
 +    };
 +    static_assert(sizeof(TriggerProfileData) == 32);
++
++    struct HdRumbleStatus {
++        u32 enabled;
++        u32 connected;
++        u32 thread;
++        u32 sent;
++        u32 failed;
++        u32 error;
++    };
 +
      struct BsaSetConfig : sf::LargeData {
          tBSA_DM_SET_CONFIG config;
@@ -2111,10 +2194,10 @@ index 0000000..9b70663
 +}
 diff --git a/mc_mitm/source/trigger_effects.hpp b/mc_mitm/source/trigger_effects.hpp
 new file mode 100644
-index 0000000..5abbc26
+index 0000000..e82c75d
 --- /dev/null
 +++ b/mc_mitm/source/trigger_effects.hpp
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,449 @@
 +/*
 + * Copyright (c) 2020-2026 ndeadly
 + *
@@ -2165,12 +2248,12 @@ index 0000000..5abbc26
 +
 +    /* How a kick feels */
 +    enum KickStyle : uint8_t {
-+        KickStyle_Punch, // Shoves the finger back, then lets go
-+        KickStyle_Beat,  // A single beat of the motor
++        KickStyle_Beat,  // One beat of the motor for every shot
++        KickStyle_Punch, // Shoves the finger back
 +        KickStyle_Buzz,
 +        KickStyle_Count,
 +    };
-+    constexpr const char *KickStyleNames[KickStyle_Count] = { "punch", "beat", "buzz" };
++    constexpr const char *KickStyleNames[KickStyle_Count] = { "beat", "punch", "buzz" };
 +
 +    struct Profile {
 +        TriggerSettings left;
@@ -2412,17 +2495,37 @@ index 0000000..5abbc26
 +        return static_cast<uint8_t>(level > 0 || trigger.kick == 0 ? level : 1);
 +    }
 +
-+    constexpr uint32_t KickLength = 80, PunchLength = 45; // Milliseconds
++    /* A kick of a trigger that is being held for a gun lasts until the shots stop. The motor needs time to get into  */
++    /* place, so it has to keep going during rapid fire instead of starting over with every shot.                      */
++    class KickTimer {
++        public:
++            static constexpr uint32_t BeatLength = 110; // Milliseconds
 +
-+    /* The effect at some point of a kick. The motor can only push a finger that is pressing the trigger. If it is just */
-+    /* resting there, a punch wouldn't do anything, so that becomes a beat.                                             */
-+    inline void EncodeKick(uint8_t *out, uint8_t style, uint8_t strength, bool held, bool punched) {
++            void Start(uint64_t now) {
++                const uint64_t interval = now - m_last;
++                m_last = now;
++                const bool rapid = interval < 400;
++                // Only follow bigger changes of the rate of fire, as every change starts the motor over
++                const uint32_t beat = rapid ? static_cast<uint32_t>(interval < 60 ? 60 : interval) : BeatLength;
++                if (now >= m_end || beat * 3 < m_beat * 2 || beat * 2 > m_beat * 3) { m_beat = beat; }
++                m_end = now + (rapid ? m_beat + m_beat / 2 : BeatLength);
++            }
++
++            bool IsOver(uint64_t now) const { return now >= m_end; }
++            uint8_t Frequency() const { return static_cast<uint8_t>(1000 / m_beat); }
++
++        private:
++            uint64_t m_last = 0, m_end = 0;
++            uint32_t m_beat = BeatLength;
++    };
++
++    inline void EncodeKick(uint8_t *out, uint8_t style, uint8_t strength, bool held, uint8_t frequency) {
 +        if (style == KickStyle_Punch && held) {
-+            uint8_t zones[10] = {};
-+            if (!punched) { for (uint8_t &zone : zones) { zone = strength; } }
-+            EncodeZones(out, punched ? EffectMode_Off : EffectMode_Feedback, zones, 0);
++            uint8_t zones[10];
++            for (uint8_t &zone : zones) { zone = strength; }
++            EncodeZones(out, EffectMode_Feedback, zones, 0);
 +        } else {
-+            EncodeVibration(out, 0, strength, style == KickStyle_Buzz ? 45 : 12);
++            EncodeVibration(out, 0, strength, style == KickStyle_Buzz ? 40 : frequency);
 +        }
 +    }
 +
@@ -2546,10 +2649,10 @@ index 0000000..5abbc26
 +}
 diff --git a/mc_mitm/triggers.ini b/mc_mitm/triggers.ini
 new file mode 100644
-index 0000000..b934a03
+index 0000000..34fdf6c
 --- /dev/null
 +++ b/mc_mitm/triggers.ini
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,85 @@
 +; Adaptive trigger profiles for PS5 DualSense controllers.
 +;
 +; Updates replace this file. To keep your own changes, put them in a file called triggers_user.ini in this
@@ -2565,8 +2668,8 @@ index 0000000..b934a03
 +;   l2_kick / r2_kick       a kick whenever something happens in the game, max strength [0-8]. This follows sudden
 +;                           rumble, such as hits and explosions. With weapon it only kicks while you hold it,
 +;                           once for every shot.
-+;   l2_kick_style / r2_kick_style   punch shoves your finger back like recoil, beat is a single thump, buzz is
-+;                           rougher. A punch needs a pressed trigger, so it becomes a beat when you aren't pressing.
++;   l2_kick_style / r2_kick_style   beat is one thump for every shot, punch shoves your finger back for as long as you
++;                           shoot, buzz is rougher. Punch needs a pressed trigger, otherwise it is a beat.
 +;
 +; Effects. Positions run from 0 (released) to 9 (fully pressed), strengths from 1 (weak) to 8 (strong).
 +;   off
@@ -2593,8 +2696,6 @@ index 0000000..b934a03
 +[default]
 +l2 = slope 3 8 1 3
 +r2 = slope 3 8 1 3
-+l2_rumble = 3
-+r2_rumble = 3
 +l2_kick = 4
 +r2_kick = 4
 +
@@ -2602,8 +2703,6 @@ index 0000000..b934a03
 +[action]
 +l2 = feedback 3 4
 +r2 = feedback 2 6
-+l2_rumble = 4
-+r2_rumble = 5
 +l2_kick = 6
 +r2_kick = 6
 +
@@ -2630,7 +2729,6 @@ index 0000000..b934a03
 +[bow]
 +l2 = feedback 2 3
 +r2 = slope 1 8 1 8
-+r2_rumble = 3
 +l2_kick = 5
 +r2_kick = 5
 +
@@ -2638,8 +2736,6 @@ index 0000000..b934a03
 +[racing]
 +l2 = slope 1 7 2 6
 +r2 = slope 2 9 1 4
-+l2_rumble = 5
-+r2_rumble = 4
 +l2_kick = 6
 +r2_kick = 6
 diff --git a/mc_mitm/triggers_games.ini b/mc_mitm/triggers_games.ini
@@ -8323,7 +8419,7 @@ index 0000000..ba6416d
 +OTHER DEALINGS IN THE FONT SOFTWARE.
 diff --git a/trigger_app/Makefile b/trigger_app/Makefile
 new file mode 100644
-index 0000000..3047411
+index 0000000..88fc217
 --- /dev/null
 +++ b/trigger_app/Makefile
 @@ -0,0 +1,200 @@
@@ -8344,7 +8440,7 @@ index 0000000..3047411
 +TARGET		:=	TriggerSettings
 +APP_TITLE	:=	Trigger Settings
 +APP_AUTHOR	:=	PS5 Adaptive Triggers for Switch
-+APP_VERSION	:=	0.1.4
++APP_VERSION	:=	0.1.5
 +BUILD		:=	build
 +SOURCES		:=	source
 +DATA		:=	data
@@ -16383,10 +16479,10 @@ index 0000000..e993772
 +}
 diff --git a/trigger_app/source/main.cpp b/trigger_app/source/main.cpp
 new file mode 100644
-index 0000000..25b4f29
+index 0000000..8370b52
 --- /dev/null
 +++ b/trigger_app/source/main.cpp
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,484 @@
 +// Trigger Settings: edits the per-game adaptive trigger presets used by MissionControl.
 +#include <switch.h>
 +#include <algorithm>
@@ -16438,6 +16534,24 @@ index 0000000..25b4f29
 +                if (R_SUCCEEDED(serviceDispatchIn(&m_service, 102, profile))) { return true; }
 +                Close();
 +                return false;
++            }
++
++            // A sentence about how HD rumble is doing
++            std::string HdRumbleStatus() {
++                if (!m_connected) { return {}; }
++                struct { u32 enabled, connected, thread, sent, failed, error; } status = {};
++                if (R_FAILED(serviceDispatchOut(&m_service, 103, status))) { return "MissionControl is older than this app. Copy every folder and restart."; }
++                if (!status.enabled)       { return "Status: off"; }
++                if (status.connected == 0) { return "Status: no PS5 controller has connected yet"; }
++                if (status.connected == 1) { return "Status: waiting. Turn the controller off and on!"; }
++                if (status.thread == 2)    { return "Status: couldn't start"; }
++                char text[96];
++                if (status.failed > 0) {
++                    std::snprintf(text, sizeof(text), "Status: on, %u sent, %u failed (error %X)", status.sent, status.failed, status.error);
++                } else {
++                    std::snprintf(text, sizeof(text), "Status: on, %u sent", status.sent);
++                }
++                return text;
 +            }
 +
 +            bool IsConnected() const { return m_connected; }
@@ -16775,7 +16889,7 @@ index 0000000..25b4f29
 +        ui::App app(&store, FindGames(&screen), link, files_found, { [&] { reload = true; }, AskName, [&](sound::Effect effect, int step) { speaker.Play(effect, step); }, &finder });
 +
 +        constexpr u64 RepeatButtons = HidNpadButton_AnyUp | HidNpadButton_AnyDown | HidNpadButton_AnyLeft | HidNpadButton_AnyRight;
-+        u64 repeat_at = 0, preview_at = 0, connect_at = 0;
++        u64 repeat_at = 0, preview_at = 0, connect_at = 0, status_at = 0;
 +        ams::trigger::Profile sent;
 +        bool previewing = false, redraw = true;
 +
@@ -16818,14 +16932,18 @@ index 0000000..25b4f29
 +                    previewing = true;
 +                    preview_at = now + 500;
 +                }
-+                rumble.Update(app.TestsRumble(held & HidNpadButton_ZL, held & HidNpadButton_ZR), now);
 +            } else {
-+                rumble.Update(false, now);
 +                // Loading the saved settings ends a preview, so it waits until there is none
 +                if (mission_control.IsConnected() && (previewing || reload)) {
 +                    mission_control.Reload();
 +                    previewing = reload = false;
 +                }
++            }
++
++            rumble.Update(app.TestsRumble(held & HidNpadButton_ZL, held & HidNpadButton_ZR), now);
++            if (now >= status_at) {
++                status_at = now + 500;
++                if (app.SetHdRumbleStatus(mission_control.HdRumbleStatus())) { redraw = true; }
 +            }
 +
 +            if (app.Tick(now, held & HidNpadButton_ZL, held & HidNpadButton_ZR)) { redraw = true; }
@@ -30656,10 +30774,10 @@ index 0000000..ff5d70c
 +*/
 diff --git a/trigger_app/source/ui.cpp b/trigger_app/source/ui.cpp
 new file mode 100644
-index 0000000..60b8c24
+index 0000000..1d2a1bb
 --- /dev/null
 +++ b/trigger_app/source/ui.cpp
-@@ -0,0 +1,1509 @@
+@@ -0,0 +1,1517 @@
 +#include "ui.hpp"
 +#include <algorithm>
 +#include <cmath>
@@ -31237,6 +31355,7 @@ index 0000000..60b8c24
 +    }
 +
 +    bool App::TestsRumble(bool left_held, bool right_held) const {
++        if (m_screen == Screen::Tabs && m_tab == Tab::Settings && m_setting == Setting_HdRumble) { return left_held || right_held; }
 +        const model::Preset *preset = Preview();
 +        if (preset == nullptr) { return false; }
 +        if ((left_held && preset->left.kick > 0 && preset->left.IsGun()) || (right_held && preset->right.kick > 0 && preset->right.IsGun())) { return true; }
@@ -31248,6 +31367,12 @@ index 0000000..60b8c24
 +        const bool editing = m_screen == Screen::Edit && row == ExtraRow_Rumble;
 +        const auto shakes = [](const model::Trigger &entry) { return entry.rumble > 0 && !entry.IsMoving(); };
 +        return editing && ((left_held && shakes(preset->left)) || (right_held && shakes(preset->right)));
++    }
++
++    bool App::SetHdRumbleStatus(const std::string &status) {
++        if (status == m_hd_rumble_status) { return false; }
++        m_hd_rumble_status = status;
++        return true;
 +    }
 +
 +    void App::SetLink(Link link) {
@@ -32012,8 +32137,9 @@ index 0000000..60b8c24
 +        gfx::Circle(248, 490, 17, hd_rumble ? m_theme.strong : m_link == Link::Ready ? Rgb(0x2FA84F) : Pop);
 +        gfx::Text(284, 470, title, 34, Ink, Font::Display);
 +        gfx::Text(230, 524, text, 24, Gray, Font::Body, gfx::Align::Left, 820);
-+        gfx::Text(230, 560, hd_rumble ? "A short buzz tells you it's on. If anything acts weird, turn it off here." : "Use a PS5 controller with Bluetooth, not a cable.", 24, Gray, Font::Body, gfx::Align::Left, 820);
-+        gfx::Text(230, 602, "Saved in config/MissionControl/triggers_user.ini", 22, Gray);
++        gfx::Text(230, 560, hd_rumble ? "A short buzz tells you it's on. Hold L2 or R2 to test it right here!" : "Use a PS5 controller with Bluetooth, not a cable.", 24, Gray, Font::Body, gfx::Align::Left, 820);
++        const bool show_status = hd_rumble && !m_hd_rumble_status.empty();
++        gfx::Text(230, 602, show_status ? m_hd_rumble_status : "Saved in config/MissionControl/triggers_user.ini", 22, show_status ? m_theme.strong : Gray, show_status ? Font::Bold : Font::Body, gfx::Align::Left, 820);
 +    }
 +
 +    void App::DrawEdit() {
@@ -32055,7 +32181,7 @@ index 0000000..60b8c24
 +                label = m_edit_side == 0 ? "ZL presses at" : "ZR presses at";
 +                value = Percent(trigger.press);
 +            } else if (row - type.count - 1 == ExtraRow_KickStyle) {
-+                constexpr const char *Labels[ams::trigger::KickStyle_Count] = { "Punch", "Beat", "Buzz" };
++                constexpr const char *Labels[ams::trigger::KickStyle_Count] = { "Beat", "Punch", "Buzz" };
 +                label = "Kick style";
 +                value = Labels[trigger.kick_style];
 +            } else {
@@ -32171,10 +32297,10 @@ index 0000000..60b8c24
 +}
 diff --git a/trigger_app/source/ui.hpp b/trigger_app/source/ui.hpp
 new file mode 100644
-index 0000000..98a2c5a
+index 0000000..5ed0e77
 --- /dev/null
 +++ b/trigger_app/source/ui.hpp
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,187 @@
 +// Screens and navigation. Knows nothing about the Switch, so it can also be run on a PC for testing.
 +#pragma once
 +#include <cstdint>
@@ -32247,6 +32373,8 @@ index 0000000..98a2c5a
 +            // Whether the game's rumble has to be imitated to feel what is being previewed
 +            bool TestsRumble(bool left_held, bool right_held) const;
 +            void SetLink(Link link);
++            // Returns true if the screen has to be drawn again
++            bool SetHdRumbleStatus(const std::string &status);
 +
 +        private:
 +            enum class Tab { Games, Presets, Settings };
@@ -32321,6 +32449,7 @@ index 0000000..98a2c5a
 +            int m_add_selected = 0, m_add_top = 0; // The grid of games, the top is a row
 +            float m_add_scroll = 0;
 +
++            std::string m_hd_rumble_status;
 +            int m_ammo = 30;
 +            bool m_ammo_entered = false; // The game has to be played before the next number
 +            int m_ammo_percent = 0;
