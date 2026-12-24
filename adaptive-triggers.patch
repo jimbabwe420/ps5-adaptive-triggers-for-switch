@@ -61,7 +61,7 @@ index d17ebc3..5fc5860 100644
 +; Ignored while per-game profiles are enabled in triggers.ini
 +;dualsense_adaptive_trigger_travel=0
 diff --git a/mc_mitm/source/controllers/dualsense_controller.cpp b/mc_mitm/source/controllers/dualsense_controller.cpp
-index 33c6aba..df7cc8a 100644
+index 33c6aba..ab01e62 100644
 --- a/mc_mitm/source/controllers/dualsense_controller.cpp
 +++ b/mc_mitm/source/controllers/dualsense_controller.cpp
 @@ -15,6 +15,7 @@
@@ -72,7 +72,7 @@ index 33c6aba..df7cc8a 100644
  #include <stratosphere.hpp>
  
  namespace ams::controller {
-@@ -78,6 +79,12 @@ namespace ams::controller {
+@@ -78,6 +79,13 @@ namespace ams::controller {
          constexpr u8 Step = 4;
          constexpr u8 LedBrightnessMultipliers[] = { 0, 1, 1 * Step, 2 * Step, 3 * Step, 4 * Step, 5 * Step, 6 * Step, 7 * Step, 8 * Step };
  
@@ -81,11 +81,12 @@ index 33c6aba..df7cc8a 100644
 +        // Reports can get lost, so new trigger effects are sent a few more times
 +        constexpr u8 TriggerResendCount = 3;
 +        constexpr TimeSpan TriggerResendInterval = TimeSpan::FromMilliSeconds(100);
++        constexpr TimeSpan RecoilRefreshInterval = TimeSpan::FromMilliSeconds(1000);
 +
          constexpr u32 CrcSeed = 0x8C36CCAE; // CRC32 of {0xa2, 0x31} bytes at beginning of output report
  
      }
-@@ -98,11 +105,8 @@ namespace ams::controller {
+@@ -98,11 +106,8 @@ namespace ams::controller {
          auto config = mitm::GetGlobalConfig();
          m_lightbar_brightness = config->misc.dualsense_lightbar_brightness;
          m_rumble_intensity    = 0x08 - config->misc.dualsense_vibration_intensity; // User setting is inverse of how the controller sets intensity
@@ -99,7 +100,7 @@ index 33c6aba..df7cc8a 100644
  
          R_SUCCEED();
      }
-@@ -110,12 +114,14 @@ namespace ams::controller {
+@@ -110,12 +115,14 @@ namespace ams::controller {
      Result DualsenseController::SetVibration(const SwitchMotorData *motor_data) {
          m_rumble_state.amp_motor_left  = static_cast<u8>(255 * std::max(motor_data->left_motor.low_band_amp, motor_data->right_motor.low_band_amp));
          m_rumble_state.amp_motor_right = static_cast<u8>(255 * std::max(motor_data->left_motor.high_band_amp, motor_data->right_motor.high_band_amp));
@@ -114,7 +115,7 @@ index 33c6aba..df7cc8a 100644
          return this->PushRumbleLedState();
      }
  
-@@ -153,6 +159,22 @@ namespace ams::controller {
+@@ -153,6 +160,27 @@ namespace ams::controller {
          AMS_UNUSED(size);
          auto report = reinterpret_cast<const DualsenseReportData *>(report_buffer);
  
@@ -131,13 +132,18 @@ index 33c6aba..df7cc8a 100644
 +                if (R_SUCCEEDED(this->PushRumbleLedState())) {
 +                    --m_trigger_resends;
 +                }
++            } else if ((m_left_recoil.IsActive() || m_right_recoil.IsActive()) && os::ConvertToTimeSpan(os::GetSystemTick() - m_trigger_resend_tick) > RecoilRefreshInterval) {
++                // In case the report that started the kicks got lost
++                m_trigger_resend_tick = os::GetSystemTick();
++                m_send_effects        = true;
++                R_DISCARD(this->PushRumbleLedState());
 +            }
 +        }
 +
          switch(report->id) {
              case 0x01:
                  this->MapInputReport0x01(report); break;
-@@ -161,12 +183,16 @@ namespace ams::controller {
+@@ -161,12 +189,16 @@ namespace ams::controller {
              default:
                  break;
          }
@@ -154,7 +160,7 @@ index 33c6aba..df7cc8a 100644
  
          m_left_stick.SetValuesFrom(
              src->input0x01.left_stick.GetX(),
-@@ -189,8 +215,8 @@ namespace ams::controller {
+@@ -189,8 +221,8 @@ namespace ams::controller {
          button_state.Assign(SwitchButton::Y,       src->input0x01.buttons.square);
          button_state.Assign(SwitchButton::R,       src->input0x01.buttons.R1);
          button_state.Assign(SwitchButton::L,       src->input0x01.buttons.L1);
@@ -165,7 +171,7 @@ index 33c6aba..df7cc8a 100644
          button_state.Assign(SwitchButton::Minus,   src->input0x01.buttons.share);
          button_state.Assign(SwitchButton::Plus,    src->input0x01.buttons.options);
          button_state.Assign(SwitchButton::StickL,  src->input0x01.buttons.L3);
-@@ -208,6 +234,8 @@ namespace ams::controller {
+@@ -208,6 +240,8 @@ namespace ams::controller {
          auto dpad = DirectionalPad(static_cast<DirectionalPadType<0, 8>>(src->input0x31.buttons.dpad));
          auto left_trigger  = AnalogTrigger(src->input0x31.left_trigger);
          auto right_trigger = AnalogTrigger(src->input0x31.right_trigger);
@@ -174,7 +180,7 @@ index 33c6aba..df7cc8a 100644
  
          m_left_stick.SetValuesFrom(
              src->input0x31.left_stick.GetX(),
-@@ -230,8 +258,8 @@ namespace ams::controller {
+@@ -230,8 +264,8 @@ namespace ams::controller {
          button_state.Assign(SwitchButton::Y,       src->input0x31.buttons.square);
          button_state.Assign(SwitchButton::R,       src->input0x31.buttons.R1);
          button_state.Assign(SwitchButton::L,       src->input0x31.buttons.L1);
@@ -185,7 +191,7 @@ index 33c6aba..df7cc8a 100644
          button_state.Assign(SwitchButton::Minus,   src->input0x31.buttons.share);
          button_state.Assign(SwitchButton::Plus,    src->input0x31.buttons.options);
          button_state.Assign(SwitchButton::StickL,  src->input0x31.buttons.L3);
-@@ -293,7 +321,73 @@ namespace ams::controller {
+@@ -293,7 +327,73 @@ namespace ams::controller {
          R_SUCCEED();
      }
  
@@ -259,7 +265,7 @@ index 33c6aba..df7cc8a 100644
          DualsenseReportData report = {};
          report.id = 0x31;
          report.output0x31.data[0]  = 0x02;
-@@ -301,12 +395,42 @@ namespace ams::controller {
+@@ -301,12 +401,43 @@ namespace ams::controller {
          report.output0x31.data[2]  = m_feature_flags1;
          report.output0x31.data[3]  = m_rumble_state.amp_motor_right;
          report.output0x31.data[4]  = m_rumble_state.amp_motor_left;
@@ -286,12 +292,13 @@ index 33c6aba..df7cc8a 100644
 +            }
 +
 +            // The motors start over whenever they get an effect, even the same one, and games send new rumble all
-+            // the time. So for profiles with recoil, effects are only sent when they change.
-+            if (trigger::HasRecoil(m_trigger_profile.left) || trigger::HasRecoil(m_trigger_profile.right)) {
-+                if (!m_send_effects && std::memcmp(&m_sent_effects[0], &report.output0x31.data[11], trigger::EffectSize) == 0) {
++            // the time, so kicks are only sent once. Everything else is sent with every report, which also means
++            // that a report that gets lost can't leave a trigger stuck.
++            if (!m_send_effects) {
++                if (m_right_recoil.IsActive() && std::memcmp(&m_sent_effects[0], &report.output0x31.data[11], trigger::EffectSize) == 0) {
 +                    report.output0x31.data[1] &= ~0x04;
 +                }
-+                if (!m_send_effects && std::memcmp(&m_sent_effects[trigger::EffectSize], &report.output0x31.data[22], trigger::EffectSize) == 0) {
++                if (m_left_recoil.IsActive() && std::memcmp(&m_sent_effects[trigger::EffectSize], &report.output0x31.data[22], trigger::EffectSize) == 0) {
 +                    report.output0x31.data[1] &= ~0x08;
 +                }
 +            }
@@ -308,7 +315,7 @@ index 33c6aba..df7cc8a 100644
          report.output0x31.data[37] = m_rumble_intensity;
          report.output0x31.data[39] = 0x02 | 0x01;
          report.output0x31.data[42] = 0x02;
-@@ -317,7 +441,9 @@ namespace ams::controller {
+@@ -317,7 +448,9 @@ namespace ams::controller {
          report.output0x31.data[47] = m_lightbar_colour.b;
          report.output0x31.crc = crc32CalculateWithSeed(CrcSeed, report.output0x31.data, sizeof(report.output0x31.data));
  
@@ -393,7 +400,7 @@ index e95d709..5c00674 100644
              DualsenseImuCalibrationData m_motion_calibration;
      };
 diff --git a/mc_mitm/source/mc/mc_service.cpp b/mc_mitm/source/mc/mc_service.cpp
-index e94ba7c..5fa81ff 100644
+index e94ba7c..f12ffa9 100644
 --- a/mc_mitm/source/mc/mc_service.cpp
 +++ b/mc_mitm/source/mc/mc_service.cpp
 @@ -15,6 +15,7 @@
@@ -404,7 +411,7 @@ index e94ba7c..5fa81ff 100644
  #include "../bluetooth_mitm/btdrv_ext.h"
  #include "../bluetooth_mitm/bluetooth/bluetooth_core.hpp"
  
-@@ -83,4 +84,21 @@ namespace ams::mc {
+@@ -83,4 +84,28 @@ namespace ams::mc {
          R_RETURN(btdrvextDmSetConfig(&set_config.config));
      }
  
@@ -419,6 +426,13 @@ index e94ba7c..5fa81ff 100644
 +    }
 +
 +    Result MissionControlService::PreviewTriggerProfile(const ams::mc::TriggerProfileData &profile) {
++        trigger::BasicProfile data;
++        std::memcpy(std::addressof(data), profile.data, sizeof(data));
++        trigger::SetPreview(trigger::FromBasic(data));
++        R_SUCCEED();
++    }
++
++    Result MissionControlService::PreviewRecoilProfile(const ams::mc::RecoilProfileData &profile) {
 +        trigger::Profile data;
 +        std::memcpy(std::addressof(data), profile.data, sizeof(data));
 +        trigger::SetPreview(data);
@@ -427,31 +441,33 @@ index e94ba7c..5fa81ff 100644
 +
  }
 diff --git a/mc_mitm/source/mc/mc_service.hpp b/mc_mitm/source/mc/mc_service.hpp
-index 5c940fe..d478682 100644
+index 5c940fe..095b50f 100644
 --- a/mc_mitm/source/mc/mc_service.hpp
 +++ b/mc_mitm/source/mc/mc_service.hpp
-@@ -25,6 +25,9 @@
+@@ -25,6 +25,10 @@
      AMS_SF_METHOD_INFO(C, H, 3, Result, GetHciHandle,          (bluetooth::Address address, sf::Out<u16> handle),                                       (address, handle)           ) \
      AMS_SF_METHOD_INFO(C, H, 4, Result, SendHciCommand,        (u16 opcode, const sf::InPointerBuffer &buffer, const sf::OutPointerBuffer &out_buffer), (opcode, buffer, out_buffer)) \
      AMS_SF_METHOD_INFO(C, H, 5, Result, DmSetConfig,           (const ams::mc::BsaSetConfig &set_config),                                               (set_config)                ) \
 +    AMS_SF_METHOD_INFO(C, H, 100, Result, GetTriggerProfilesEnabled, (sf::Out<u32> enabled),                       (enabled)) \
 +    AMS_SF_METHOD_INFO(C, H, 101, Result, ReloadTriggerProfiles,     (),                                           ()       ) \
 +    AMS_SF_METHOD_INFO(C, H, 102, Result, PreviewTriggerProfile,     (const ams::mc::TriggerProfileData &profile), (profile)) \
++    AMS_SF_METHOD_INFO(C, H, 104, Result, PreviewRecoilProfile,      (const ams::mc::RecoilProfileData &profile),  (profile)) \
  
  AMS_SF_DEFINE_INTERFACE(ams::mc, IMissionControlInterface, AMS_MISSION_CONTROL_INTERFACE_INFO, 0x30eba3d4)
  
-@@ -38,6 +41,9 @@ namespace ams::mc {
+@@ -38,6 +42,10 @@ namespace ams::mc {
              Result GetHciHandle(bluetooth::Address address, sf::Out<u16> handle);
              Result SendHciCommand(u16 opcode, const sf::InPointerBuffer &buffer, const sf::OutPointerBuffer &out_buffer);
              Result DmSetConfig(const ams::mc::BsaSetConfig &set_config);
 +            Result GetTriggerProfilesEnabled(sf::Out<u32> enabled);
 +            Result ReloadTriggerProfiles();
 +            Result PreviewTriggerProfile(const ams::mc::TriggerProfileData &profile);
++            Result PreviewRecoilProfile(const ams::mc::RecoilProfileData &profile);
      };
      static_assert(IsIMissionControlInterface<MissionControlService>);
  
 diff --git a/mc_mitm/source/mc/mc_types.hpp b/mc_mitm/source/mc/mc_types.hpp
-index e093a19..f6154ce 100644
+index e093a19..58afda9 100644
 --- a/mc_mitm/source/mc/mc_types.hpp
 +++ b/mc_mitm/source/mc/mc_types.hpp
 @@ -16,6 +16,7 @@
@@ -462,14 +478,19 @@ index e093a19..f6154ce 100644
  
  namespace ams::mc {
  
-@@ -27,6 +28,11 @@ namespace ams::mc {
+@@ -27,6 +28,16 @@ namespace ams::mc {
          char date[32];
      };
  
 +    struct TriggerProfileData {
++        u8 data[sizeof(trigger::BasicProfile)];
++    };
++    static_assert(sizeof(TriggerProfileData) == 28);
++
++    struct RecoilProfileData {
 +        u8 data[sizeof(trigger::Profile)];
 +    };
-+    static_assert(sizeof(TriggerProfileData) == 30);
++    static_assert(sizeof(RecoilProfileData) == 30);
 +
      struct BsaSetConfig : sf::LargeData {
          tBSA_DM_SET_CONFIG config;
@@ -756,10 +777,10 @@ index 0000000..72bbdb4
 +}
 diff --git a/mc_mitm/source/trigger_effects.hpp b/mc_mitm/source/trigger_effects.hpp
 new file mode 100644
-index 0000000..df08989
+index 0000000..3e0fc4e
 --- /dev/null
 +++ b/mc_mitm/source/trigger_effects.hpp
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,397 @@
 +/*
 + * Copyright (c) 2020-2026 ndeadly
 + *
@@ -776,6 +797,7 @@ index 0000000..df08989
 + * along with this program.  If not, see <http://www.gnu.org/licenses/>.
 + */
 +#pragma once
++#include <cstddef>
 +#include <cstddef>
 +#include <cstdint>
 +#include <cstring>
@@ -811,6 +833,30 @@ index 0000000..df08989
 +        TriggerSettings left;
 +        TriggerSettings right;
 +    };
++
++    /* What the app sends to preview a profile without recoil. This has been the same since the first version, */
++    /* so an app and a MissionControl from different versions still understand each other.                     */
++    constexpr size_t BasicTriggerSize = offsetof(TriggerSettings, recoil);
++
++    struct BasicProfile {
++        uint8_t left[BasicTriggerSize];
++        uint8_t right[BasicTriggerSize];
++    };
++    static_assert(sizeof(BasicProfile) == 28 && sizeof(Profile) == 30);
++
++    inline BasicProfile ToBasic(const Profile &profile) {
++        BasicProfile out;
++        std::memcpy(out.left,  &profile.left,  BasicTriggerSize);
++        std::memcpy(out.right, &profile.right, BasicTriggerSize);
++        return out;
++    }
++
++    inline Profile FromBasic(const BasicProfile &basic) {
++        Profile out;
++        std::memcpy(static_cast<void *>(&out.left),  basic.left,  BasicTriggerSize);
++        std::memcpy(static_cast<void *>(&out.right), basic.right, BasicTriggerSize);
++        return out;
++    }
 +
 +    constexpr char ToLower(char c) {
 +        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
@@ -1134,7 +1180,7 @@ index 0000000..df08989
 +}
 diff --git a/mc_mitm/triggers.ini b/mc_mitm/triggers.ini
 new file mode 100644
-index 0000000..2661b21
+index 0000000..2c7f90c
 --- /dev/null
 +++ b/mc_mitm/triggers.ini
 @@ -0,0 +1,77 @@
@@ -1201,7 +1247,7 @@ index 0000000..2661b21
 +[rumble_recoil]
 +l2 = feedback 3 3
 +r2 = weapon 2 5 6
-+r2_recoil = 8
++r2_recoil = 6
 +
 +; The further you pull, the harder the string pulls back
 +[bow]
@@ -6896,7 +6942,7 @@ index 0000000..ba6416d
 +OTHER DEALINGS IN THE FONT SOFTWARE.
 diff --git a/trigger_app/Makefile b/trigger_app/Makefile
 new file mode 100644
-index 0000000..0776c9f
+index 0000000..4ac84e0
 --- /dev/null
 +++ b/trigger_app/Makefile
 @@ -0,0 +1,200 @@
@@ -6917,7 +6963,7 @@ index 0000000..0776c9f
 +TARGET		:=	TriggerSettings
 +APP_TITLE	:=	Trigger Settings
 +APP_AUTHOR	:=	PS5 Adaptive Triggers for Switch
-+APP_VERSION	:=	0.1.8
++APP_VERSION	:=	0.1.9
 +BUILD		:=	build
 +SOURCES		:=	source
 +DATA		:=	data
@@ -14474,10 +14520,10 @@ index 0000000..e993772
 +}
 diff --git a/trigger_app/source/main.cpp b/trigger_app/source/main.cpp
 new file mode 100644
-index 0000000..1faadfa
+index 0000000..dd938fe
 --- /dev/null
 +++ b/trigger_app/source/main.cpp
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,429 @@
 +// Trigger Settings: edits the per-game adaptive trigger presets used by MissionControl.
 +#include <switch.h>
 +#include <algorithm>
@@ -14522,9 +14568,11 @@ index 0000000..1faadfa
 +
 +            // Returns false if the connection was lost
 +            bool Preview(const ams::trigger::Profile &profile) {
-+                static_assert(sizeof(profile) == 30);
 +                if (!m_connected) { return false; }
-+                if (R_SUCCEEDED(serviceDispatchIn(&m_service, 102, profile))) { return true; }
++                const bool recoil = ams::trigger::HasRecoil(profile.left) || ams::trigger::HasRecoil(profile.right);
++                if (recoil && R_SUCCEEDED(serviceDispatchIn(&m_service, 104, profile))) { return true; }
++                const ams::trigger::BasicProfile basic = ams::trigger::ToBasic(profile);
++                if (R_SUCCEEDED(serviceDispatchIn(&m_service, 102, basic))) { return true; }
 +                Close();
 +                return false;
 +            }
